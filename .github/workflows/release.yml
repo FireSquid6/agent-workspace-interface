@@ -1,0 +1,73 @@
+name: Build adm
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.4'
+      - name: Remember portable Bun runtime
+        run: echo "ADM_BUN_EXECUTABLE=$(command -v bun)" >> "$GITHUB_ENV"
+      - name: Check and build
+        run: |
+          nix develop --command bash -euo pipefail -c '
+            bun install --frozen-lockfile
+            tsc
+            bun test
+            bun run build
+            bun run smoke
+            bun run smoke:view
+          '
+      - name: Check portable runtime and archive executable
+        run: |
+          if readelf -l dist/adm | grep -q /nix/store; then
+            echo 'Release executable unexpectedly depends on a Nix interpreter' >&2
+            exit 1
+          fi
+          cd dist
+          tar -czf adm-linux-${{ matrix.arch }}.tar.gz adm -C .. third-party
+          sha256sum adm-linux-${{ matrix.arch }}.tar.gz > adm-linux-${{ matrix.arch }}.tar.gz.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: adm-linux-${{ matrix.arch }}
+          path: |
+            dist/adm-linux-*.tar.gz
+            dist/adm-linux-*.sha256
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: adm-linux-*
+          merge-multiple: true
+          path: release
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release/*
