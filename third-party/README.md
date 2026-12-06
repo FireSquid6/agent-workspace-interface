@@ -1,6 +1,6 @@
 # Embedded components
 
-The executable embeds Bun 1.4.4 and a static `awi-input-seat` helper. The helper
+The executable embeds Bun 1.4.4, Commander 15.1.0, and a static `awi-input-seat` helper. The helper
 links Wayland 1.26.0, libffi 3.8.0 and musl 1.2.6, and uses the virtual input
 protocols and ASCII keymap from the wlrctl source pinned by `flake.lock`.
 Their upstream license/copyright notices are included here.

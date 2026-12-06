@@ -11,5 +11,8 @@
   },
   "devDependencies": {
     "@types/bun": "^1.4.5"
+  },
+  "dependencies": {
+    "commander": "15.1.0"
   }
 }

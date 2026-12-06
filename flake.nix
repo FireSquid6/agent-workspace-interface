@@ -24,6 +24,11 @@
       installPhase = "install -Dm755 awi-input-seat $out/bin/awi-input-seat";
     };
     runtimeTools = with pkgs; [ sway grim wtype wayland-utils dbus wayvnc tigervnc ];
+    commander = pkgs.fetchurl {
+      url = "https://registry.npmjs.org/commander/-/commander-${(builtins.fromJSON (builtins.readFile ./package.json)).dependencies.commander}.tgz";
+      # Integrity from bun.lock; Commander has no runtime dependencies.
+      hash = "sha512-cgnQ88TRrWcC7pVq46RzJVRMktu3W2RcbnoidnfBsl1bmDCBwJS/udcIZpKoCrbAYYaCqsz1yZCVIgbIaU3ddQ==";
+    };
     adm = pkgs.stdenvNoCC.mkDerivation {
       pname = "adm";
       version = (builtins.fromJSON (builtins.readFile ./package.json)).version;
@@ -32,7 +37,11 @@
         fileset = pkgs.lib.fileset.unions [ ./src ./scripts ./package.json ./third-party ];
       };
       nativeBuildInputs = [ pkgs.bun pkgs.makeWrapper inputSeat ];
-      buildPhase = "bun run build";
+      buildPhase = ''
+        mkdir -p node_modules/commander
+        tar -xzf ${commander} -C node_modules/commander --strip-components=1
+        bun run build
+      '';
       doCheck = true;
       checkPhase = "dist/adm --version";
       installPhase = ''

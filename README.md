@@ -25,7 +25,10 @@ bun run build                  # dist/adm; includes Bun and the static input hel
 
 Alternatively, `nix run path:. -- list` builds and runs the Nix package, or
 `nix build path:.#adm` provides `result/bin/adm` with all runtime tools wired in.
-During development, `bun src/cli.ts ...` supports the same commands.
+During development, `bun src/cli.ts ...` supports the same commands. Commander.js
+provides command parsing and help: use `adm --help` or `adm exec --help`.
+Application flags after `exec SESSION COMMAND` and literal option-looking text
+in `type SESSION TEXT` are passed through unchanged.
 
 Replace the example ID with the returned ID. Commands print JSON on success;
 failures print a message to stderr and exit nonzero. `exec` takes an executable
