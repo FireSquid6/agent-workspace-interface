@@ -54,23 +54,27 @@ test("text is passed literally and chord modifiers are released in reverse order
 test("list distinguishes running, stopped and incomplete sessions and ignores other entries", async () => {
   const directory = await mkdtemp("/tmp/adm-list-test-");
   try {
-    for (const id of ["s-live00", "s-dead00", "s-half00", "not-a-session"]) {
+    for (const id of ["s-live00", "s-dead00", "s-half00", "s-host00", "not-a-session"]) {
       const dir = join(directory, id);
       await mkdir(dir);
       if (id === "s-half00" || id === "not-a-session") continue;
       await writeFile(join(dir, "session.json"), JSON.stringify({
-        id, dir, token: "test", env: { SWAYSOCK: id, WAYLAND_DISPLAY: "private-display" },
+        id, dir, token: "test", env: {
+          SWAYSOCK: id === "s-host00" ? "/tmp/unrelated-session.sock" : join(dir, "run", id),
+          WAYLAND_DISPLAY: join(dir, "run", "wayland-0"),
+        },
       }));
     }
     Bun.spawn = mock((args: string[]) => ({
       stdout: new Blob(["{}"]).stream(),
       stderr: new Blob(["not running"]).stream(),
-      exited: Promise.resolve(args.includes("s-live00") ? 0 : 1),
+      exited: Promise.resolve(args.some(arg => arg.endsWith("/s-live00")) ? 0 : 1),
     })) as unknown as typeof Bun.spawn;
     const sessions = await list(directory);
     expect(sessions.map(({ id, status }) => ({ id, status }))).toEqual([
       { id: "s-dead00", status: "stopped" },
       { id: "s-half00", status: "incomplete" },
+      { id: "s-host00", status: "incomplete" },
       { id: "s-live00", status: "running" },
     ]);
     expect(await list(join(directory, "missing"))).toEqual([]);

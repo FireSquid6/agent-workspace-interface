@@ -1,7 +1,8 @@
 import { connect } from "node:net";
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { ipc, launch, processes, type Session } from "./workspace";
+import { geometry, ipc, launch, processes, run, signalOwned } from "./backends/linux";
+import type { Session } from "./session";
 
 export function probeViewerSocket(path: string): Promise<boolean> {
   return new Promise((resolve, reject) => {
@@ -28,6 +29,7 @@ export function probeViewerSocket(path: string): Promise<boolean> {
 
 // Call under withSession so concurrent view commands cannot start duplicate servers.
 export async function ensureViewServer(session: Session) {
+  if (session.backend === "tart") throw new Error("Private read-only RFB streaming is unavailable for Tart guests");
   const socket = join(session.dir, "run", "view.sock");
   const control = join(session.dir, "run", "view-control.sock");
   if (await probeViewerSocket(socket)) return socket;
@@ -50,12 +52,32 @@ export async function ensureViewServer(session: Session) {
     }
     throw new Error(`Viewer server not ready:\n${await readFile(join(session.dir, "wayvnc.log"), "utf8")}`);
   } catch (error) {
-    if (processes(session.token).includes(pid)) process.kill(pid, "SIGKILL");
+    signalOwned(pid, session.token, 9);
     throw error;
   }
 }
 
+export async function resetViewServer(session: Session) {
+  const socket = join(session.dir, "run", "view.sock");
+  if (!await probeViewerSocket(socket)) return;
+  const control = join(session.dir, "run", "view-control.sock");
+  await ipc(session, "", "get_version");
+  await run(["wayvncctl", `--socket=${control}`, "wayvnc-exit"], session.env);
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    if (!await probeViewerSocket(socket)) return;
+    await Bun.sleep(25);
+  }
+  throw new Error("WayVNC did not stop after output resize");
+}
+
+export async function stream(session: Session) {
+  const socket = await ensureViewServer(session);
+  return { protocol: "rfb", transport: "unix", socket, ...await geometry(session), readOnly: true } as const;
+}
+
 export async function view(session: Session) {
+  if (session.backend === "tart") throw new Error("Standalone view is unavailable for Tart guests");
   if (!process.env.DISPLAY) {
     throw new Error("Run adm view from your desktop terminal (TigerVNC needs XWayland/X11)");
   }

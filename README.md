@@ -1,150 +1,132 @@
 # adm — Agent Desktop Manager
 
-One private, headless Sway compositor per agent workspace. Linux x86-64 and
-ARM64, TypeScript + Bun, with project-local tools pinned by `flake.lock`.
+ADM owns an isolated desktop for trusted applications. On Linux each workspace
+is a separate headless Sway session, **not a container**: applications can open
+and edit host project files directly. ADM does not inject into the host display.
+The standalone `adm view` remains an explicit, read-only viewer on the caller's
+desktop. See [platform coverage](docs/platforms.md) for the experimental macOS
+Tart backend and the Windows Win32 probe.
 
-## Use
+## Linux quick start
 
 ```sh
 nix develop path:.
 bun install --frozen-lockfile
-bun run build                  # dist/adm; includes Bun and the static input helper
+bun run build
 
-./dist/adm create
-# {"id":"s-ABC123","directory":"/tmp/awi-1000/s-ABC123","width":1280,"height":720}
-
-./dist/adm list
-./dist/adm exec s-ABC123 foot --config=/dev/null
-./dist/adm view s-ABC123
-./dist/adm screenshot s-ABC123 /absolute/path/screen.png
-./dist/adm click s-ABC123 100 100
-./dist/adm type s-ABC123 'literal text, not shell code'
-./dist/adm key s-ABC123 ctrl+shift+Return
-./dist/adm destroy s-ABC123
+./dist/adm capabilities
+./dist/adm create --name editor --width 1280 --height 720
+# {"id":"n-editor","directory":"/tmp/awi-1000/n-editor","width":1280,"height":720,"name":"editor"}
+./dist/adm info editor
+./dist/adm exec --cwd "$PWD" editor foot --config=/dev/null
+./dist/adm wait-window editor --app-id foot
+./dist/adm screenshot editor "$PWD/screen.png"
+./dist/adm view editor       # only when a person wants the standalone viewer
+./dist/adm destroy editor
 ```
 
-Alternatively, `nix run path:. -- list` builds and runs the Nix package, or
-`nix build path:.#adm` provides `result/bin/adm` with all runtime tools wired in.
-During development, `bun src/cli.ts ...` supports the same commands. Commander.js
-provides command parsing and help: use `adm --help` or `adm exec --help`.
-Application flags after `exec SESSION COMMAND` and literal option-looking text
-in `type SESSION TEXT` are passed through unchanged.
+`nix run path:. -- list` uses the packaged binary and runtime closure. Source
+development also supports `bun src/cli.ts`. Use `adm --help` and subcommand
+help. Commands print JSON, or a diagnostic on stderr with a nonzero exit code.
+Omit `--name` for a generated `s-XXXXXX` ID; a named workspace has canonical ID
+`n-NAME` and can also be addressed by `NAME`. Names are lowercase ASCII, 1–30
+characters, beginning with a letter; digits and hyphens are allowed, with `s-`
+and `n-` reserved. A duplicate name fails; it never opens an existing session.
 
-Replace the example ID with the returned ID. Commands print JSON on success;
-failures print a message to stderr and exit nonzero. `exec` takes an executable
-and separate arguments, not shell syntax; explicitly run `sh -c '...'` if needed.
-It returns a PID once the executable starts, **not** when its window is ready.
-Synchronize with your application's own readiness signal before interacting.
-`type` and `key` target the focused window. Key names are XKB keysyms (`Return`,
-`Escape`, `a`); optional modifiers are `ctrl`, `alt`, `shift`, `logo`.
-Clicks use absolute screenshot pixels, origin top-left; optional button is
-`left` (default), `middle`, or `right`.
+- `list` reports `id`, `directory`, dimensions, name (if set), and `running`,
+  `stopped`, or `incomplete`. `info` adds backend and capabilities, and queries
+  live Linux geometry. `resize SESSION WIDTH HEIGHT` changes the Linux output.
+- `exec [--cwd DIR] SESSION COMMAND [ARG...]` preserves argv, including flags
+  and literal separators after the command. Put ADM's `--cwd` before `SESSION`.
+  Default working directory is the private HOME. PID means launch, **not**
+  readiness. `processes SESSION` lists owned PIDs and names; `logs SESSION
+  [apps|compositor|input-seat|wayvnc|viewer|control]` reads a private log tail.
+- `windows SESSION` returns window IDs, application IDs, titles, PIDs, bounds,
+  focus, visibility, floating/minimized and fullscreen state. `wait-window`
+  uses Sway events and current state, with `--id`, `--pid`, `--app-id`, and/or
+  `--title` (substring); specify at least one. `--timeout` is in milliseconds.
+  `window focus|maximize|minimize|restore|fullscreen|close|move|resize SESSION ID`
+  operates on an explicit window. `move` takes x/y; `resize` takes width/height;
+  `fullscreen` accepts `on`/`off`. Sway maximization fits a floating window to
+  the output; applications can impose size increments. `window screenshot
+  SESSION ID FILE` crops the visible compositor output, including any overlap;
+  it does not reveal obscured, minimized, or off-screen content.
+- Input uses native screenshot pixels from the top left. `move`, `click`,
+  `double-click`, `drag SESSION X Y TO_X TO_Y [BUTTON]`, and `scroll SESSION DX DY`
+  target that workspace. Scroll values are signed wheel steps (positive down or
+  right). Buttons are `left`, `middle`, `right`. `type` writes literal text;
+  `key` takes an XKB keysym with optional `ctrl+alt+shift+logo` modifiers. Held
+  input uses `key-down/up` and `button-down/up`; `release-input` releases all
+  inputs latched by those CLI commands, including after a script exits early.
+  Held keys use common US physical XKB names (`a`, `Return`, `Shift_L`, etc.).
+- `clipboard read|write|clear SESSION [TEXT]` uses the private Wayland text
+  selection. Empty selection is `{ "text": null }`. `accessibility snapshot`,
+  `inspect`, `click`, and `fill` use AT-SPI when present. References are valid
+  only on that session's accessibility bus and may become stale. Applications
+  without accessibility support still work through screenshots and input.
 
-## List and view
+## Streaming and control
 
-`adm list` prints a sorted JSON array (or `[]`), with each entry containing `id`,
-`directory`, `width`, `height`, and `status`. `running` means Sway IPC responded;
-`stopped` means IPC is unavailable (including missing tools); `incomplete` means
-creation did not finish or metadata is unreadable. Non-running entries include
-an `error`. Listing does not take the session operation lock, so a concurrent
-create/destroy can appear incomplete or disappear by the next refresh.
+`adm stream SESSION` returns `{protocol:"rfb",transport:"unix",socket,width,height,readOnly:true}`.
+It does not launch a viewer or bind a TCP port. `adm view SESSION` opens
+TigerVNC against that same server on caller X11/XWayland; clipboard sync and
+remote resizing are disabled. Closing a viewer does not close the workspace.
+An explicit ADM resize rotates the WayVNC server; invoke `stream` again and
+reconnect. Fitting a pane should not resize the compositor.
 
-`adm view SESSION` starts `wayvnc` inside the agent compositor and opens TigerVNC
-on **your caller desktop**. It returns `{pid,socket}` once the viewer process
-starts. The window is view-only, enforced by both server and viewer; agent input
-continues through `click`, `type`, and `key`. Clipboard synchronization and remote
-resizing are disabled, so opening a viewer does not replace your clipboard or
-change the fixed agent resolution. Close the window without stopping
-the workspace, and run `view` again whenever needed. Multiple viewers share one
-server per workspace. Destroy stops viewers and server too.
-
-There are **no TCP listeners or allocated VNC ports**: the VNC and control sockets
-are under the session's private `run` directory. Authentication is disabled on
-these user-private sockets; other processes running as your user can access them.
-The viewer uses X11, so Hyprland needs XWayland enabled and `DISPLAY` set in the
-terminal/menu launching `adm view`. The agent compositor itself remains pure
-Wayland. `wayvnc.log` and `viewer.log` are saved alongside other session logs.
-
-## Executable builds and releases
-
-`nix develop path:. --command bun run build` produces one executable, `dist/adm`,
-with Bun and a matching **statically linked** native input helper embedded. No Bun
-installation or helper sidecar is required to run it. Build natively on the
-architecture you need; cross-building a CLI with a mismatched native helper is
-not supported.
-
-Sway, swaymsg, grim, wtype, wayland-info and dbus-run-session are still runtime
-dependencies; viewing also requires wayvnc 0.10+ (Unix-address syntax) and
-TigerVNC's `vncviewer`. The Nix package wraps all of these dependencies. A binary
-built with Nix's Bun retains its Nix runtime linkage and needs its store closure;
-use the Nix package for installation rather than copying that binary elsewhere.
-Set `ADM_BUN_EXECUTABLE` to a matching upstream Bun executable at build time to
-embed the upstream runtime instead. Official x86-64 builds require an AVX2 CPU.
-
-`.github/workflows/release.yml` tests/builds natively on GitHub's Linux x86-64 and
-ARM64 runners, using upstream Bun for portable release binaries and the static
-helper from Nix. Every push/PR/manual run uploads executable tarballs and SHA-256
-checksums; pushing a `v*` tag also publishes them to a GitHub release. Each archive
-contains a single executable named `adm` plus third-party license notices (not
-runtime sidecars). These release binaries still need the
-external desktop tools listed above and a compatible glibc Linux host.
+`adm control SESSION` starts or reuses a private JSON-RPC endpoint for persistent
+input, window events and other session operations. In the public protocol,
+held inputs belong to a connection and are released when it disconnects.
+See [protocol v1](docs/control.md) and the [Herdr pane contract](docs/herdr-integration.md).
 
 ## Isolation and lifecycle
 
-- Always a 1280×720 `HEADLESS-1` output, scale 1, software rendering. No physical
-  outputs or input backend, no inherited human display/socket environment, no X11.
-- Each session has private Wayland, Sway IPC, and D-Bus sockets, HOME, XDG
-  config/cache/data/state/runtime directories, and temporary files. Session
-  directories live in a user-owned mode-0700 `/tmp/awi-UID` directory.
-- Creation verifies the output, screencopy and virtual keyboard/pointer protocols,
-  and keyboard/pointer seat capabilities before returning. Failed creation and
-  SIGINT/SIGTERM during creation clean up processes and temporary state.
-- A tiny `awi-input-seat` native helper holds virtual keyboard/pointer devices
-  open. Without persistent capabilities, newly launched Wayland apps can miss
-  clicks or initial keystrokes while binding input devices. It injects no kernel
-  input; clicks go through the private Sway IPC socket, typing through `wtype`.
-- Session operations are serialized with a directory lock; a concurrent command
-  fails instead of racing destroy. After an uncatchable CLI crash, remove the
-  session's `lock` directory only after confirming no operation is still running.
-- `compositor.log`, `input-seat.log`, and `apps.log` are in the returned directory.
-  Sessions persist after the CLI exits; callers must destroy them in `finally`.
-  Destroy forcibly kills processes with the private inherited session token,
-  including detached descendants, waits for their exit, then deletes **all session
-  state and logs**. Save anything needed outside the session first. Partially
-  created sessions retain `session.json` so they can be destroyed after a crash.
+- Sway uses one headless output, software rendering, no physical input backend
+  and no XWayland. Each session gets private HOME, XDG directories, Wayland,
+  Sway IPC, D-Bus and, when available, AT-SPI. A persistent virtual input seat
+  runs inside that same compositor, not through kernel input injection.
+- The registry defaults to the user-owned mode-0700 `/tmp/awi-UID`. Clients may
+  choose their own short absolute mode-0700 `ADM_RUNTIME_DIR` (ASCII letters,
+  digits, `.`, `_`, `-` and `/`); pass the same setting to every CLI invocation
+  for that namespace. Long paths/names are rejected due to Unix socket limits.
+- Local sockets are under mode-0700 session directories. **Same-user processes
+  can reach them.** These are not safe to expose over TCP or to grant to an
+  untrusted client. Public session output omits private execution environment
+  and cleanup tokens. Logs may contain application output; read them explicitly.
+- Each mutating operation takes a per-session lock. A competing command can
+  fail instead of racing destruction. After an uncatchable CLI crash, remove
+  a stale lock only after confirming no operation is running. Missing targets
+  fail; `destroy` is not a wildcard, a sweep, or an idempotent missing-target call.
+- `destroy` matches the private inherited token, signals owned Linux tasks by
+  pidfd to avoid signaling a reused PID, and removes all private session state
+  and logs. This needs Linux pidfds and glibc with the pidfd wrappers (2.36+).
+  Save artifacts before destroying. Project edits outside the session survive.
+  If teardown fails, keep the mapping and retry. Token-stripping or privileged
+  apps can escape tracking. HOME/XDG separation is not a filesystem, network,
+  audio, or same-user security boundary. Do not run untrusted applications.
 
-**This is display isolation, not a security sandbox.** Apps run as your user and
-can access the host filesystem, network, other same-user processes, and explicitly
-chosen host sockets. HOME/XDG separation avoids ordinary shared app profiles;
-it does not enforce access controls or isolate audio. Do not run untrusted apps
-or rely on this to protect secrets. Cleanup relies on readable `/proc` environment
-records and inheritance of `AWI_SESSION_TOKEN`; programs that strip that token,
-change privilege, or deliberately escape are outside this lifecycle guarantee.
-Uncatchable termination during creation can leave a session requiring manual
-destroy. There is no browser profile customization, Hyprland integration, remote
-service, or sandbox implementation in this initial interface.
-
-## Checks
+## Builds and checks
 
 ```sh
-nix develop path:. --command bun test
-nix develop path:. --command tsc
-nix develop path:. --command bun run smoke
-nix develop path:. --command bun run build
-nix develop path:. --command bun run smoke:view
+nix build path:.#adm
+nix develop path:. --command bash -c '
+  tsc && bun test && bun run build && bun run smoke && bun run smoke:view &&
+  export ADM_EXECUTABLE=dist/adm &&
+  bun run smoke:pane && bun run smoke:control && bun run smoke:accessibility
+'
 ```
 
-The unit tests use mocked subprocesses (no timing assertions). The real smoke
-check starts **two fresh headless compositors**, launches a terminal input probe
-in each, waits for explicit file events, verifies screenshot PNG dimensions,
-mouse reports, literal text, modifier keys and Return, checks the second app
-received no input, and verifies destruction also removes detached descendants.
-It never targets the live desktop. A watchdog only prevents a broken smoke from
-hanging indefinitely. PNGs, compositor logs, and captured input are retained in
-the printed `/tmp/awi-smoke-*` directory; compositor/session state is cleaned up.
+Linux builds include Bun and a static, architecture-matched input helper. They
+still need Sway, swaymsg, grim, wtype, wayland-info and dbus-run-session.
+Streaming needs WayVNC 0.10+; standalone viewing also needs TigerVNC, clipboard
+needs wl-clipboard, and accessibility needs the two AT-SPI wrappers provided
+by the Nix package. Nix links Bun to its store closure; release builds set
+`ADM_BUN_EXECUTABLE` to an upstream Bun executable. Official Linux x86-64
+artifacts require AVX2. See [native building and verification](docs/platforms.md)
+for Windows and macOS. Release archives remain Linux-only.
 
-The viewer smoke tests the **compiled executable**: create/list/view/destroy,
-embedded helper extraction, VNC handshake, an actual TigerVNC window on private
-Xvfb (never the live desktop), continuous framebuffer updates, server reuse,
-view-only flags, close-without-destroy, and process/list cleanup. Viewer logs are
-retained in the printed `/tmp/adm-view-smoke-*` directory.
+Smokes create only their own sessions. The viewer smoke launches on private
+Xvfb, never the human GUI. The pane smoke reads actual Raw RFB framebuffer data
+from two distinct sessions; the control smoke exercises input release and
+window events; the accessibility smoke drives a GTK fixture through AT-SPI.
+Optional runtime checks never silently fall back to another OS or host display.
