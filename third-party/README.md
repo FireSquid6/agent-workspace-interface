@@ -1,9 +1,10 @@
 # Embedded components
 
-The executable embeds Bun 1.4.4, Commander 15.1.0, and a static `awi-input-seat` helper. The helper
-links Wayland 1.26.0, libffi 3.8.0 and musl 1.2.6, and uses the virtual input
-protocols and ASCII keymap from the wlrctl source pinned by `flake.lock`.
-Their upstream license/copyright notices are included here.
+The single executable embeds Bun 1.4.4 and Commander 15.1.0. Linux builds also
+embed a static `awi-input-seat` helper that links Wayland 1.26.0, libffi 3.8.0 and
+musl 1.2.6, uses wlrctl's virtual input protocol definitions, and includes a
+US keymap generated from xkeyboard-config at build time. The Nix inputs are
+pinned by `flake.lock`; `XKeyboardConfig-COPYING` is the upstream 2.49 notice.
 
 Bun's notices describe its JavaScriptCore/WebKit linkage and rebuilding/relinking
 instructions. To rebuild adm with your modified Bun runtime, build Bun following

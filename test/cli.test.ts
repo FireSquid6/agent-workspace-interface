@@ -2,6 +2,7 @@ import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import { resolve } from "node:path";
 import { program } from "../src/cli";
 import * as workspace from "../src/workspace";
+import * as control from "../src/control-client";
 import { version } from "../package.json";
 
 for (const command of [program, ...program.commands]) {
@@ -14,7 +15,7 @@ const parse = (args: string[]) => program.parseAsync(args, { from: "user" });
 
 test("Commander supplies root/subcommand help and version", async () => {
   expect(program.helpInformation()).toContain("Agent Desktop Manager");
-  expect(program.helpInformation()).toContain("exec <session> <command> [args...]");
+  expect(program.helpInformation()).toContain("exec [options] <session> <command> [args...]");
   expect(program.version()).toBe(version);
   await expect(parse(["--help"])).rejects.toMatchObject({ code: "commander.helpDisplayed", exitCode: 0 });
   await expect(parse(["exec", "--help"])).rejects.toMatchObject({ exitCode: 0 });
@@ -39,17 +40,21 @@ test("exec preserves application flags and separators without interpreting them"
   const args = ["foot", "--config=/dev/null", "-e", "sh", "-c", "echo hello", "--", "--help"];
   await parse(["exec", session.id, ...args]);
   expect(lock).toHaveBeenCalledWith(session.id, expect.any(Function));
-  expect(exec).toHaveBeenCalledWith(session, args);
+  expect(exec).toHaveBeenCalledWith(session, args, undefined);
   expect(output).toHaveBeenCalledWith('{"pid":123}');
+  await parse(["exec", "--cwd", "some-project", session.id, ...args, "--cwd", "not-an-adm-option"]);
+  expect(exec).toHaveBeenLastCalledWith(session, [...args, "--cwd", "not-an-adm-option"], resolve("some-project"));
 });
 
 test("type treats option-looking values as literal text and preserves JSON output", async () => {
   const output = spyOn(console, "log").mockImplementation(() => {});
   spyOn(workspace, "withSession").mockImplementation(async (_id, action) => action(session));
-  const type = spyOn(workspace, "type").mockResolvedValue(undefined);
+  const endpoint = { protocol: "jsonrpc-2.0", framing: "ndjson", transport: "unix", socket: "/private/control" } as const;
+  spyOn(control, "ensureControl").mockResolvedValue(endpoint);
+  const call = spyOn(control, "callControl").mockResolvedValue({ ok: true });
   for (const text of ["--help", "-k Return; $(touch /tmp/no)", "hello world"]) {
     await parse(["type", session.id, text]);
-    expect(type).toHaveBeenLastCalledWith(session, text);
+    expect(call).toHaveBeenLastCalledWith(endpoint, "input.type", { text });
   }
   expect(output).toHaveBeenCalledTimes(3);
   expect(output).toHaveBeenLastCalledWith('{"ok":true}');
@@ -68,18 +73,19 @@ test("screenshot, click, key, and destroy keep their arguments and JSON response
   spyOn(workspace, "withSession").mockImplementation(async (_id, action) => action(session));
   const output = spyOn(console, "log").mockImplementation(() => {});
   const screenshot = spyOn(workspace, "screenshot").mockResolvedValue(undefined);
-  const click = spyOn(workspace, "click").mockResolvedValue(undefined);
-  const key = spyOn(workspace, "key").mockResolvedValue(undefined);
+  const endpoint = { protocol: "jsonrpc-2.0", framing: "ndjson", transport: "unix", socket: "/private/control" } as const;
+  spyOn(control, "ensureControl").mockResolvedValue(endpoint);
+  const call = spyOn(control, "callControl").mockResolvedValue({ ok: true });
   const cleanup = spyOn(workspace, "cleanup").mockResolvedValue(undefined);
   await parse(["screenshot", session.id, "image.png"]);
   expect(screenshot).toHaveBeenCalledWith(session, resolve("image.png"));
   expect(output).toHaveBeenLastCalledWith(JSON.stringify({ path: resolve("image.png") }));
   await parse(["click", session.id, "10", "20", "right"]);
-  expect(click).toHaveBeenLastCalledWith(session, "10", "20", "right");
+  expect(call).toHaveBeenLastCalledWith(endpoint, "input.click", { x: 10, y: 20, button: "right", cliToken: session.token });
   await parse(["click", session.id, "0", "0"]);
-  expect(click).toHaveBeenLastCalledWith(session, "0", "0", undefined);
+  expect(call).toHaveBeenLastCalledWith(endpoint, "input.click", { x: 0, y: 0, button: undefined, cliToken: session.token });
   await parse(["key", session.id, "ctrl+Return"]);
-  expect(key).toHaveBeenCalledWith(session, "ctrl+Return");
+  expect(call).toHaveBeenLastCalledWith(endpoint, "input.key", { chord: "ctrl+Return", cliToken: session.token });
   await parse(["destroy", session.id]);
   expect(cleanup).toHaveBeenCalledWith(session);
   expect(output).toHaveBeenLastCalledWith('{"ok":true}');

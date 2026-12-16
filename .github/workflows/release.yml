@@ -38,6 +38,10 @@ jobs:
             bun run build
             bun run smoke
             bun run smoke:view
+            export ADM_EXECUTABLE=dist/adm
+            bun run smoke:pane
+            bun run smoke:control
+            bun run smoke:accessibility
           '
       - name: Check portable runtime and archive executable
         run: |
@@ -54,6 +58,38 @@ jobs:
           path: |
             dist/adm-linux-*.tar.gz
             dist/adm-linux-*.sha256
+
+  macos-compile:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.4'
+      - name: Compile without starting a VM or accessing a desktop
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+          dist/adm capabilities
+          xcrun swiftc -target arm64-apple-macosx14.0 native/macos-guest.swift -o dist/adm-macos-guest
+
+  windows-compile:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.4'
+      - name: Compile without accessing a desktop
+        shell: pwsh
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+          & .\dist\adm.exe capabilities
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          cmd /c "call `"$vs\VC\Auxiliary\Build\vcvars64.bat`" && cl /nologo /std:c++17 /EHsc /Fo:dist\ /Fe:dist\adm-win32-probe.exe native\windows-desktop.cpp user32.lib gdi32.lib advapi32.lib ole32.lib oleaut32.lib"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
