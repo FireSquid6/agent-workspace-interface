@@ -4,6 +4,7 @@
 #define _WIN32_WINNT 0x0A00
 #endif
 #include <windows.h>
+#include <ole2.h>
 #include <sddl.h>
 #include <uiautomation.h>
 
